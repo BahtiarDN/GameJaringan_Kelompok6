@@ -6,7 +6,7 @@ const PORT = process.env.PORT || 5000;
 
 // Middleware
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '16kb' }));
 
 // ============================================================
 // KONEKSI DATABASE - LAZY & AMAN (REVISI)
@@ -34,18 +34,12 @@ app.get('/api/health', (req, res) => {
   res.status(200).json({
     status: 'success',
     message: 'Game Backend Server is running successfully!',
-    serverTime: new Date().toISOString()
+    serverTime: new Date().toISOString(),
+    demo: process.env.ARCADE_DEMO === '1'
   });
 });
 
-// Draft endpoint (diimplementasikan di pertemuan berikutnya)
-app.post('/api/register', (req, res) => {
-  res.status(501).json({ message: 'Endpoint /api/register belum diimplementasikan' });
-});
-
-app.post('/api/login', (req, res) => {
-  res.status(501).json({ message: 'Endpoint /api/login belum diimplementasikan' });
-});
+require('./arcade')(app, getDb);
 
 // --- ENDPOINT /api/score/save: SIMPAN SKOR PERTANDINGAN ---
 app.post('/api/score/save', (req, res) => {
@@ -118,42 +112,9 @@ app.get('/api/score/highscore/:userId', (req, res) => {
   });
 });
 
-// --- ENDPOINT GET LEADERBOARD (TOP 10 HIGH SCORES) ---
-app.get('/api/leaderboard', (req, res) => {
-  let db;
-  try {
-    db = getDb();
-  } catch (err) {
-    console.error('Modul sqlite3 tidak tersedia:', err.message);
-    return res.status(500).json({
-      status: 'error',
-      message: 'Database belum siap. Jalankan: npm install sqlite3 (di folder GameBackend_Kelompok6).'
-    });
-  }
-
-  const sql = `
-    SELECT user_id AS userId, score
-    FROM scores
-    ORDER BY score DESC, played_at DESC, id DESC
-  `;
-
-  db.all(sql, [], (err, rows) => {
-    if (err) {
-      console.error('Gagal mengambil leaderboard:', err.message);
-      return res.status(500).json({ status: 'error', message: 'Gagal mengambil data leaderboard.' });
-    }
-
-    res.status(200).json({
-      status: 'success',
-      data: rows
-    });
-  });
-});
-
-
-app.listen(PORT, () => {
+const server = app.listen(Number(PORT), process.env.BIND_ADDRESS || '127.0.0.1', () => {
   console.log('=================================');
   console.log(' Server Game Backend Berjalan!');
-  console.log(` URL: http://localhost:${PORT}`);
+  console.log(' URL: http://127.0.0.1:' + server.address().port);
   console.log('=================================');
 });

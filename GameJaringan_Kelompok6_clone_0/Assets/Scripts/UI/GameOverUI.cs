@@ -21,10 +21,10 @@ public class GameOverUI : MonoBehaviour
             UnityEngine.SceneManagement.SceneManager.LoadScene(0);
         });
     }
-    private void HandleGameOver(ulong winnerClientId)
+    private void HandleGameOver(bool won)
     {
         gameOverPanel.SetActive(true);
-        if (NetworkManager.Singleton.LocalClientId == winnerClientId)
+        if (won)
         {
             winnerText.text = "YOU WIN!";
             winnerText.color = Color.green;

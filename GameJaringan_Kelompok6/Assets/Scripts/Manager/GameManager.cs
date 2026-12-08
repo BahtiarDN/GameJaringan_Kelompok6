@@ -4,93 +4,125 @@ using UnityEngine;
 
 public class GameManager : NetworkBehaviour
 {
+    public enum State { WaitingForPlayers, Countdown, Gameplay, GameOver, Cancelled }
+    public enum SaveStatus { Waiting, Saving, Saved, Failed }
+
     public static GameManager Instance { get; private set; }
-    public enum State
-    {
-        WaitingForPlayers,
-        Countdown,
-        Gameplay,
-        GameOver
-    }
-    // NetworkVariable untuk menyinkronkan status game saat ini ke semua Client
-    public NetworkVariable<State> gameState = new NetworkVariable<State>(
-    State.WaitingForPlayers,
-    NetworkVariableReadPermission.Everyone,
-    NetworkVariableWritePermission.Server
-    );
-    [Header("Match Settings")]
+    public static bool Playing => Instance != null && Instance.IsSpawned && Instance.gameState.Value == State.Gameplay;
+
+    public NetworkVariable<State> gameState = new(State.WaitingForPlayers);
+    public NetworkVariable<int> Countdown = new();
+    public NetworkVariable<bool> Solo = new();
+    public NetworkVariable<int> FinalScore = new();
+    public NetworkVariable<bool> Won = new();
+    public NetworkVariable<SaveStatus> Saved = new();
+
     [SerializeField] private float countdownTimer = 3f;
     public event Action<State> OnGameStateChanged;
-    public event Action<ulong> OnGameOver; // Mengirimkan ClientId pemenang
+    public event Action<bool> OnGameOver;
 
-    private void Awake()
-    {
-        if (Instance == null) Instance = this;
-        else Destroy(gameObject);
-    }
+    private bool soloRequested;
+    private double countdownEnds;
+    private bool clearArena;
+    private ulong guestClientId;
+
+    private void Awake() => Instance = this;
+
+    public void Configure(bool solo) => soloRequested = solo;
 
     public override void OnNetworkSpawn()
     {
-        base.OnNetworkSpawn();
-        gameState.OnValueChanged += (oldState, newState) =>
+        gameState.OnValueChanged += StateChanged;
+        if (!IsServer) return;
+        Solo.Value = soloRequested;
+        NetworkManager.OnClientConnectedCallback += Connected;
+        NetworkManager.OnClientDisconnectCallback += Disconnected;
+    }
+
+    public override void OnNetworkDespawn()
+    {
+        gameState.OnValueChanged -= StateChanged;
+        if (NetworkManager != null)
         {
-            OnGameStateChanged?.Invoke(newState);
-        };
-        if (IsServer)
-        {
-            NetworkManager.Singleton.OnClientConnectedCallback += OnClientConnected;
+            NetworkManager.OnClientConnectedCallback -= Connected;
+            NetworkManager.OnClientDisconnectCallback -= Disconnected;
         }
     }
 
-    private void OnClientConnected(ulong clientId)
+    private void StateChanged(State _, State value)
     {
-        // Jika sudah ada 2 player terhubung, mulai hitung mundur
-        if (IsServer && NetworkManager.Singleton.ConnectedClientsList.Count >= 2)
+        OnGameStateChanged?.Invoke(value);
+        if (value == State.GameOver) OnGameOver?.Invoke(Won.Value);
+    }
+
+    private void Connected(ulong clientId)
+    {
+        if (!IsServer || gameState.Value != State.WaitingForPlayers) return;
+        if (!Solo.Value)
         {
-            gameState.Value = State.Countdown;
+            if (clientId == NetworkManager.ServerClientId) return;
+            guestClientId = clientId;
         }
+        countdownEnds = NetworkManager.ServerTime.Time + countdownTimer;
+        Countdown.Value = Mathf.CeilToInt(countdownTimer);
+        gameState.Value = State.Countdown;
+    }
+
+    private void Disconnected(ulong clientId)
+    {
+        if (Solo.Value || clientId != guestClientId || gameState.Value == State.GameOver) return;
+        Countdown.Value = 0;
+        gameState.Value = State.Cancelled;
+        clearArena = true;
     }
 
     private void Update()
     {
-        if (!IsServer) return;
-        switch (gameState.Value)
+        if (!IsSpawned || !IsServer) return;
+        if (Solo.Value && gameState.Value == State.WaitingForPlayers &&
+            NetworkManager.ConnectedClients.ContainsKey(NetworkManager.ServerClientId))
+            Connected(NetworkManager.ServerClientId);
+
+        if (gameState.Value == State.Countdown)
         {
-            case State.Countdown:
-                countdownTimer -= Time.deltaTime;
-                if (countdownTimer <= 0f)
-                {
-                    gameState.Value = State.Gameplay;
-                }
-                break;
-            case State.Gameplay:
-                // Logika pemantauan gameplay aktif
-                break;
-            case State.GameOver:
-                break;
+            Countdown.Value = Mathf.Max(0, Mathf.CeilToInt((float)(countdownEnds - NetworkManager.ServerTime.Time)));
+            if (Countdown.Value == 0) gameState.Value = State.Gameplay;
+        }
+        if (Playing && EnemySpawner.Instance != null &&
+            EnemySpawner.Instance.IsWaveCompleted && EnemySpawner.Instance.AliveCount == 0)
+        {
+            Finish(true);
         }
     }
 
-    // Method dipanggil oleh Server saat ada player yang tereliminasi
-    public void CheckWinConditionOnPlayerDeath(ulong deadPlayerClientId)
+    public void CheckTeamEliminated()
     {
-        if (!IsServer || gameState.Value != State.Gameplay) return;
-        // Cari pemenang (player lain yang bukan deadPlayerClientId)
-        foreach (var client in NetworkManager.Singleton.ConnectedClientsList)
+        if (!IsServer || !Playing) return;
+        foreach (var client in NetworkManager.ConnectedClientsList)
         {
-            if (client.ClientId != deadPlayerClientId)
-            {
-                ulong winnerClientId = client.ClientId;
-                gameState.Value = State.GameOver;
-                NotifyGameOverClientRpc(winnerClientId);
-                break;
-            }
+            if (client.PlayerObject != null && client.PlayerObject.TryGetComponent<PlayerController>(out var player) &&
+                player.Lives.Value > 0) return;
         }
+        Finish(false);
     }
 
-    [ClientRpc]
-    private void NotifyGameOverClientRpc(ulong winnerClientId)
+    private void Finish(bool won)
     {
-        OnGameOver?.Invoke(winnerClientId);
+        FinalScore.Value = ScoreManager.Instance.currentScore.Value;
+        Won.Value = won;
+        gameState.Value = State.GameOver;
+        clearArena = true;
+    }
+
+    private void LateUpdate()
+    {
+        if (!clearArena || !IsSpawned || !IsServer) return;
+        clearArena = false;
+        foreach (var bullet in FindObjectsByType<Bullet>(FindObjectsSortMode.None))
+            if (bullet.NetworkObject.IsSpawned) bullet.NetworkObject.Despawn();
+        foreach (var shot in FindObjectsByType<EnemyProjectile>(FindObjectsSortMode.None))
+            if (shot.NetworkObject.IsSpawned) shot.NetworkObject.Despawn();
+        foreach (var enemy in FindObjectsByType<EnemyController>(FindObjectsSortMode.None))
+            if (enemy.NetworkObject.IsSpawned) enemy.DespawnSelf();
     }
 }

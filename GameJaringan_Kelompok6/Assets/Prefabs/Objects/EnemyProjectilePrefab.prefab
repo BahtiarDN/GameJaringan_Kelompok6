@@ -195,7 +195,7 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier:
   speed: 8
-  damageAmount: 10
+  damageAmount: 1
   destroyTime: 6
   despawnBelowY: -9
   shooterClientId: 0

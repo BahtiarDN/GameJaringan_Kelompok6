@@ -40,8 +40,11 @@ public class EnemySpawner : NetworkBehaviour
     [SerializeField] private GameManager gameManager;
 
     // --- API Publik ---
-    public int SpawnedCount { get; private set; }
-    public int AliveCount { get; private set; }
+    public NetworkVariable<int> Spawned = new();
+    public NetworkVariable<int> Active = new();
+    public NetworkVariable<int> Total = new();
+    public int SpawnedCount => Spawned.Value;
+    public int AliveCount => Active.Value;
     public bool IsWaveRunning { get; private set; }
     public bool IsWaveCompleted => waveCompleted;
 
@@ -64,6 +67,7 @@ public class EnemySpawner : NetworkBehaviour
         base.OnNetworkSpawn();
 
         if (!IsServer) return;
+        Total.Value = totalEnemiesPerWave;
 
         if (gameManager == null)
         {
@@ -100,7 +104,7 @@ public class EnemySpawner : NetworkBehaviour
         {
             StartWave();
         }
-        else if (newState == GameManager.State.GameOver)
+        else if (newState == GameManager.State.GameOver || newState == GameManager.State.Cancelled)
         {
             StopWave();
         }
@@ -113,7 +117,7 @@ public class EnemySpawner : NetworkBehaviour
     public void StartWave()
     {
         // Garansi "hanya 1 wave": tidak bisa diulang / dobel start
-        if (!IsServer || waveCompleted || IsWaveRunning) return;
+        if (!IsServer || !GameManager.Playing || waveCompleted || IsWaveRunning) return;
         if (enemyPrefab == null)
         {
             Debug.LogWarning("[EnemySpawner] enemyPrefab belum diisi di Inspector!");
@@ -168,7 +172,9 @@ public class EnemySpawner : NetworkBehaviour
         // Game pesawat linear: musuh SELALU muncul dari ARAH ATAS arena.
         // Posisi X diacak (Random.Range) dalam batas arena (± spawnRadius)
         // agar musuh tidak bertumpuk di satu titik (overlapping).
-        float spawnX = center.x + UnityEngine.Random.Range(-spawnRadius, spawnRadius);
+        float left = Mathf.Clamp(center.x - spawnRadius, -PaperArena.FlightHalfWidth, PaperArena.FlightHalfWidth);
+        float right = Mathf.Clamp(center.x + spawnRadius, -PaperArena.FlightHalfWidth, PaperArena.FlightHalfWidth);
+        float spawnX = UnityEngine.Random.Range(left, right);
         float spawnY = center.y + spawnTopOffset;
         Vector3 spawnPosition = new Vector3(spawnX, spawnY, 0f);
 
@@ -184,31 +190,20 @@ public class EnemySpawner : NetworkBehaviour
 
         networkObject.Spawn();
 
-        // Track statistik & relay event kematian/kepergian enemy
-        // (DUA jalur: mati ditembak, ATAU lolos melewati bawah layar.
-        //  Kalau hanya jalur "mati", musuh yang lolos tidak mengurangi
-        //  AliveCount dan batas musuh aktif bisa macet.)
-        if (enemyInstance.TryGetComponent(out EnemyController enemy))
+        if (enemyInstance.TryGetComponent<EnemyController>(out var enemy))
         {
-            enemy.OnDied += HandleEnemyRemoved;
-            enemy.OnDespawnedWithoutDeath += HandleEnemyRemoved;
-            AliveCount++;
-
+            enemy.OnRemoved += HandleEnemyRemoved;
+            Active.Value++;
             OnEnemySpawned?.Invoke(enemy);
-
-            // TODO: Panggil SFX spawn enemy di sini lewat event OnEnemySpawned.
         }
-
-        SpawnedCount++;
+        Spawned.Value++;
     }
 
     private void HandleEnemyRemoved(EnemyController enemy)
     {
-        // Cegah dobel-decrement (mati -> despawn bisa dua-duanya sempat memicu)
-        enemy.OnDied -= HandleEnemyRemoved;
-        enemy.OnDespawnedWithoutDeath -= HandleEnemyRemoved;
-        AliveCount = Mathf.Max(0, AliveCount - 1);
-
-        OnEnemyDied?.Invoke(enemy);
+        enemy.OnRemoved -= HandleEnemyRemoved;
+        if (!IsSpawned) return;
+        Active.Value = Mathf.Max(0, Active.Value - 1);
+        if (enemy.IsDead) OnEnemyDied?.Invoke(enemy);
     }
 }

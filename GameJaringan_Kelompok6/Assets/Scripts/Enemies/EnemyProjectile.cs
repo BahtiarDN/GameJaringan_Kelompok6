@@ -17,7 +17,7 @@ public class EnemyProjectile : NetworkBehaviour
 {
     [Header("Projectile Settings")]
     [SerializeField] private float speed = 8f;
-    [SerializeField] private int damageAmount = 10;
+    [SerializeField] private int damageAmount = 1;
     [Tooltip("Umur peluru sebelum di-despawn otomatis (detik).")]
     [SerializeField] private float destroyTime = 6f;
     [Tooltip("Posisi Y di mana peluru di-despawn saat keluar layar bawah.")]
@@ -36,9 +36,11 @@ public class EnemyProjectile : NetworkBehaviour
         }
     }
 
+    public override void OnNetworkDespawn() => CancelInvoke(nameof(DestroyProjectile));
+
     private void Update()
     {
-        if (!IsServer) return;
+        if (!IsServer || !IsSpawned || !GameManager.Playing) return;
 
         // Gerak lurus ke bawah menuju player
         transform.Translate(Vector3.down * speed * Time.deltaTime);
@@ -52,7 +54,7 @@ public class EnemyProjectile : NetworkBehaviour
 
     private void OnTriggerEnter2D(Collider2D other)
     {
-        if (!IsServer) return;
+        if (!IsServer || !IsSpawned || !GameManager.Playing) return;
 
         // JANGAN kena musuh lain / musuh penembak sendiri
         if (other.TryGetComponent(out EnemyController enemy)) return;

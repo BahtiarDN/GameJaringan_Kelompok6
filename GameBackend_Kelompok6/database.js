@@ -1,7 +1,10 @@
 const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
 
-const db = new sqlite3.Database(path.join(__dirname, 'game_data.db'), (err) => {
+const legacyPath = path.join(__dirname, 'game_data.db');
+const demo = process.env.ARCADE_DEMO === '1';
+const databasePath = demo ? path.join(__dirname, 'arcade-demo.db') : process.env.ARCADE_DB || legacyPath;
+const db = new sqlite3.Database(databasePath, (err) => {
     if (err) {
         console.error('Error database:', err.message);
     } else {

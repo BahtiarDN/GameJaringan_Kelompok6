@@ -1,226 +1,196 @@
 using UnityEngine;
 using Unity.Netcode;
-using UnityEngine.UI; // Wajib untuk UI Slider
-using TMPro;          // Wajib untuk TextMeshPro
+using UnityEngine.UI;
+using TMPro;
 
 public class PlayerController : NetworkBehaviour
 {
-    [Header("Network Sync Variables")]
-    public NetworkVariable<int> health = new NetworkVariable<int>(
-        100,
-        NetworkVariableReadPermission.Everyone,
-        NetworkVariableWritePermission.Server
-    );
+    private const int MaxHealth = 100;
+    private const float ShotInterval = .2f;
+    private const float SpecialCooldown = 5f;
 
-    public NetworkVariable<int> score = new NetworkVariable<int>(
-        0,
-        NetworkVariableReadPermission.Everyone,
-        NetworkVariableWritePermission.Server
-    );
+    public NetworkVariable<int> health = new(MaxHealth);
+    public NetworkVariable<int> Lives = new(3);
+    public NetworkVariable<double> SpecialReadyAt = new();
 
-    [Header("UI References")]
     [SerializeField] private Slider healthSlider;
-    [SerializeField] private TextMeshProUGUI scoreText;
-
-
-    [Header("Movement Settings")]
+    [SerializeField] private TMP_Text scoreText;
     [SerializeField] private float moveSpeed = 5f;
-
-
-    [Header("Combat Settings")]
     [SerializeField] private GameObject bulletPrefab;
     [SerializeField] private Transform firePoint;
     [SerializeField] private ParticleSystem muzzleFlashVFX;
-
-    [Header("SFX Settings")]
     [SerializeField] private AudioClip shootSfx;
     [SerializeField] private AudioClip deathSfx;
-    private bool isDead;
+
+    private SpriteRenderer aircraft;
+    private Collider2D hull;
+    private double nextServerShot;
+    private double immuneUntil;
+    private bool localHeld;
+    private bool serverHeld;
+    private float nextLocalSpecial;
+    private bool Guest => OwnerClientId != NetworkManager.ServerClientId;
 
     private void Update()
     {
+        if (!IsSpawned || !GameManager.Playing || health.Value <= 0) return;
+        if (IsServer && serverHeld) TryShoot(false);
         if (!IsOwner) return;
 
-        // Gerakan Player
-        HandleMovement();
+        Vector2 direction = new Vector2(Input.GetAxis("Horizontal"), Input.GetAxis("Vertical")).normalized;
+        var position = transform.position + (Vector3)direction * (moveSpeed * Time.deltaTime);
+        position.x = Mathf.Clamp(position.x, -PaperArena.FlightHalfWidth, PaperArena.FlightHalfWidth);
+        position.y = Mathf.Clamp(position.y, -4.2f, 4.2f);
+        transform.position = position;
 
-        // Pemicuan aksi tembak menggunakan Klik Kiri / Tombol Space
-        if (Input.GetButtonDown("Fire1") || Input.GetKeyDown(KeyCode.Space))
+        bool held = UnityEngine.EventSystems.EventSystem.current?.IsPointerOverGameObject() != true;
+        held = held && (Input.GetButton("Fire1") || Input.GetKey(KeyCode.Space));
+        if (held != localHeld)
         {
-            // Kirim perintah dari Client ke Server
-            ShootServerRpc();
+            localHeld = held;
+            SetPrimaryHeldServerRpc(held);
+        }
+        if (Input.GetMouseButtonDown(1) && Time.unscaledTime >= nextLocalSpecial &&
+            NetworkManager.ServerTime.Time >= SpecialReadyAt.Value)
+        {
+            nextLocalSpecial = Time.unscaledTime + .2f;
+            ShootServerRpc(true);
         }
     }
 
     public override void OnNetworkSpawn()
     {
-        base.OnNetworkSpawn();
-
-        // 0. FIX WARNING "NetworkVariable is written to, but doesn't know its
-        //    NetworkBehaviour yet": semua PENULISAN NetworkVariable dilakukan
-        //    DI SINI (sudah ter-spawn & terdaftar), BUKAN di Awake()/Start(),
-        //    dan BUKAN dari script lain tepat setelah SpawnAsPlayerObject().
-        //    Skor hasil respawn dipasang dari buffer RespawnManager (server).
-        if (IsServer && RespawnManager.Instance != null &&
-            RespawnManager.Instance.TryConsumePendingScore(OwnerClientId, out int savedScore))
+        aircraft = ArcadeAircraft.Apply(gameObject, Guest ? ArcadeAircraft.Amber : ArcadeAircraft.Cyan, false);
+        if (healthSlider != null)
         {
-            score.Value = savedScore; // skor tidak hilang karena mati
+            if (healthSlider.fillRect.TryGetComponent<Image>(out var fill)) fill.color = aircraft.color;
+            var background = healthSlider.transform.Find("Background");
+            if (background != null && background.TryGetComponent<Image>(out var track))
+                track.color = new Color32(53, 40, 31, 255);
         }
-
-        // 1. Mendaftarkan Event Listener (panggilan otomatis saat nilai berubah)
+        hull = GetComponent<Collider2D>();
+        if (!TryGetComponent<Rigidbody2D>(out var body)) body = gameObject.AddComponent<Rigidbody2D>();
+        body.bodyType = RigidbodyType2D.Kinematic;
+        body.useFullKinematicContacts = true;
+        if (scoreText != null) scoreText.gameObject.SetActive(false);
         health.OnValueChanged += OnHealthChanged;
-        score.OnValueChanged += OnScoreChanged;
-
-        // 2. Inisialisasi Tampilan UI Awal saat karakter muncul
-        UpdateHealthUI(health.Value);
-        UpdateScoreUI(score.Value);
-
-        // 3. Warna karakter berdasarkan status Ownership
-        if (IsOwner)
-        {
-            GetComponent<Renderer>().material.color = Color.blue;
-
-            // Spawn posisi acak 3D
-            float randomX = Random.Range(-3f, 3f);
-            float randomY = Random.Range(-3f, 3f);
-            transform.position = new Vector3(randomX, randomY);
-        }
-        else
-        {
-            GetComponent<Renderer>().material.color = Color.red;
-        }
-    }
-
-    private void HandleMovement()
-    {
-        float horizontal = Input.GetAxis("Horizontal");
-        float vertical = Input.GetAxis("Vertical");
-
-        Vector3 moveDirection = new Vector2(horizontal, vertical).normalized;
-
-        if (moveDirection.magnitude >= 0.1f)
-        {
-            transform.Translate(moveDirection * moveSpeed * Time.deltaTime, Space.World);
-        }
+        OnHealthChanged(health.Value, health.Value);
+        if (IsOwner) ReturnToFormation();
     }
 
     public override void OnNetworkDespawn()
     {
-        base.OnNetworkDespawn();
-
-        // SELALU cabut listener untuk mencegah memory leak saat objek dihancurkan
         health.OnValueChanged -= OnHealthChanged;
-        score.OnValueChanged -= OnScoreChanged;
+        CancelInvoke(nameof(Respawn));
     }
 
-    // Callback saat health berubah dari jaringan
-    private void OnHealthChanged(int previousValue, int newValue)
+    private void ReturnToFormation()
     {
-        UpdateHealthUI(newValue);
+        transform.position = new Vector3(GameManager.Instance.Solo.Value ? 0 : Guest ? 1.2f : -1.2f, -2.7f, 0);
     }
 
-    // Callback saat score berubah dari jaringan
-    private void OnScoreChanged(int previousValue, int newValue)
-    {
-        UpdateScoreUI(newValue);
-    }
-
-    private void UpdateHealthUI(int currentHealth)
+    private void OnHealthChanged(int previous, int current)
     {
         if (healthSlider != null)
         {
-            healthSlider.value = currentHealth;
+            healthSlider.value = current;
+            healthSlider.transform.parent.gameObject.SetActive(current > 0);
         }
-    }
-
-    private void UpdateScoreUI(int currentScore)
-    {
-        if (scoreText != null)
+        if (aircraft != null) aircraft.enabled = current > 0;
+        if (hull != null) hull.enabled = current > 0;
+        if (current == 0)
         {
-            scoreText.text = "Score: " + currentScore;
+            localHeld = false;
+            serverHeld = false;
         }
+        if (IsOwner && previous == 0 && current > 0) ReturnToFormation();
     }
 
-    // --- LOGIKA MULTIPLAYER SERVER-AUTHORITATIVE ---
-    // Karena WritePermission diset ke Server, Client TIDAK BISA mengubah health.Value langsung.
-    // Client meminta Server mengubah nilainya via ServerRpc!
-
-    [ServerRpc]
-    private void TakeDamageServerRpc(int damageAmount)
-    {
-        health.Value = Mathf.Max(0, health.Value - damageAmount);
-    }
-
-    // Method publik untuk menerima damage (dieksekusi di Server)
     public void TakeDamage(int amount)
     {
-        if (!IsServer || isDead) return;
+        if (!IsServer || !GameManager.Playing || health.Value <= 0 || amount <= 0 ||
+            NetworkManager.ServerTime.Time < immuneUntil) return;
 
         health.Value = Mathf.Max(0, health.Value - amount);
-
-        if (health.Value <= 0)
+        if (health.Value > 0)
         {
-            isDead = true; // cegah dobel kalau dua peluru kena di frame yang sama
-
-            // Putar SFX kematian di semua Client sebelum objek di-despawn
-            PlayDeathSfxClientRpc();
-
-            RespawnManager.Instance.HandleDeath(OwnerClientId, score.Value, NetworkObject);
-            GameManager.Instance.CheckWinConditionOnPlayerDeath(OwnerClientId);
+            PlayHitEffectsClientRpc();
+            return;
         }
+
+        Lives.Value--;
+        PlayDeathSfxClientRpc();
+        if (Lives.Value > 0) Invoke(nameof(Respawn), 3f);
+        else GameManager.Instance.CheckTeamEliminated();
+    }
+
+    private void OnTriggerEnter2D(Collider2D other)
+    {
+        if (other.TryGetComponent<EnemyController>(out var enemy) && !enemy.IsDead) TakeDamage(1);
+    }
+
+    private void Respawn()
+    {
+        if (!IsServer || !GameManager.Playing || Lives.Value <= 0) return;
+        immuneUntil = NetworkManager.ServerTime.Time + 1;
+        health.Value = MaxHealth;
     }
 
     [ServerRpc]
-    private void AddScoreServerRpc(int scoreAmount)
+    private void SetPrimaryHeldServerRpc(bool held)
     {
-        score.Value += scoreAmount;
+        serverHeld = held && GameManager.Playing && health.Value > 0;
+        if (serverHeld) TryShoot(false);
     }
 
-    // Dipanggil oleh server (mis. dari Bullet) untuk menambah poin pemain ini
-    public void AddScore(int amount)
-    {
-        if (!IsServer) return;
-        score.Value += amount;
-    }
-
-    // 1. SERVER RPC: Dipanggil oleh Client, dieksekusi di Server
     [ServerRpc]
-    private void ShootServerRpc()
+    private void ShootServerRpc(bool special) => TryShoot(special);
+
+    private void TryShoot(bool special)
     {
-        if (bulletPrefab == null || firePoint == null) return;
-
-        GameObject bulletInstance = Instantiate(bulletPrefab, firePoint.position, firePoint.rotation);
-
-        bulletInstance.GetComponent<Bullet>().shooterClientId = OwnerClientId;
-        bulletInstance.GetComponent<NetworkObject>().Spawn(); // hanya SATU kali
-
+        if (!GameManager.Playing || health.Value <= 0 || bulletPrefab == null || firePoint == null) return;
+        double now = NetworkManager.ServerTime.Time;
+        if (special)
+        {
+            if (now < SpecialReadyAt.Value) return;
+            SpecialReadyAt.Value = now + SpecialCooldown;
+            SpawnShot(-12);
+            SpawnShot(0);
+            SpawnShot(12);
+        }
+        else
+        {
+            if (now < nextServerShot) return;
+            nextServerShot = now + ShotInterval;
+            SpawnShot(0);
+        }
         PlayShootEffectsClientRpc();
     }
 
-    // 2. CLIENT RPC: Dipanggil oleh Server, dieksekusi di seluruh Client
+    private void SpawnShot(float angle)
+    {
+        var rotation = firePoint.rotation * Quaternion.Euler(0, 0, angle);
+        var bullet = Instantiate(bulletPrefab, firePoint.position, rotation).GetComponent<Bullet>();
+        bullet.shooterClientId = OwnerClientId;
+        bullet.NetworkObject.Spawn();
+    }
+
     [ClientRpc]
     private void PlayShootEffectsClientRpc()
     {
-        // Putar efek partikel di lokasi tembakan jika ada
-        if (muzzleFlashVFX != null)
-        {
-            muzzleFlashVFX.Play();
-        }
-
-        // Putar SFX tembakan (Bullet.wav)
+        if (muzzleFlashVFX != null) muzzleFlashVFX.Play();
         if (shootSfx != null && SfxManager.Instance != null)
-        {
             SfxManager.Instance.PlayAtPoint(shootSfx, transform.position);
-        }
     }
 
-    // CLIENT RPC: Putar SFX kematian player di semua Client
+    [ClientRpc]
+    private void PlayHitEffectsClientRpc() => PaperEffects.Hit(aircraft);
+
     [ClientRpc]
     private void PlayDeathSfxClientRpc()
     {
+        PaperEffects.Burst(transform.position, Guest ? ArcadeAircraft.Amber : ArcadeAircraft.Cyan);
         if (deathSfx != null && SfxManager.Instance != null)
-        {
             SfxManager.Instance.PlayAtPoint(deathSfx, transform.position);
-        }
     }
 }

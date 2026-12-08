@@ -86,7 +86,7 @@ public class EnemyController : NetworkBehaviour
     public event Action<EnemyController> OnDied;
     public event Action<EnemyController> OnAttacked;
     public event Action<EnemyController> OnTookDamage;
-    public event Action<EnemyController> OnDespawnedWithoutDeath; // lolos bawah layar (tanpa mati)
+    public event Action<EnemyController> OnRemoved;
 
     // --- Event statis yang diminta modul: dipakai ScoreManager ---
     // Param = jumlah skor yang harus ditambahkan. Hanya DI-INVOKE DI SERVER.
@@ -94,10 +94,13 @@ public class EnemyController : NetworkBehaviour
 
     private float timeSinceAttack;
     private Collider2D enemyCollider;
+    private SpriteRenderer aircraft;
+    private static readonly Color32 EnemyPaper = new(244, 128, 128, 255);
 
     public override void OnNetworkSpawn()
     {
         base.OnNetworkSpawn();
+        aircraft = ArcadeAircraft.Apply(gameObject, EnemyPaper, true);
 
         enemyCollider = GetComponent<Collider2D>();
 
@@ -119,19 +122,13 @@ public class EnemyController : NetworkBehaviour
         // Amankan Invoke yang mungkin masih nunggu (despawnDelay)
         CancelInvoke(nameof(DespawnSelf));
 
-        // Musuh di-despawn TANPA mati (lolos melewati bawah layar).
-        // HANYA di Server: Spawner butuh notifikasi ini supaya AliveCount
-        // ikut berkurang dan batas musuh aktif tidak pernah macet.
-        if (IsServer && currentState != EnemyState.Die)
-        {
-            OnDespawnedWithoutDeath?.Invoke(this);
-        }
+        if (IsServer) OnRemoved?.Invoke(this);
     }
 
     private void Update()
     {
         // Semua logika state machine hanya di Server (server-authoritative)
-        if (!IsServer || IsDead) return;
+        if (!IsServer || !GameManager.Playing || IsDead) return;
 
         timeSinceAttack += Time.deltaTime;
 
@@ -221,7 +218,7 @@ public class EnemyController : NetworkBehaviour
     /// <summary>Overload kompatibel dengan Bullet lama (membawa id penyerang).</summary>
     public void TakeDamage(int damageAmount, ulong attackerClientId)
     {
-        if (!IsServer || IsDead) return;
+        if (!IsServer || !GameManager.Playing || IsDead) return;
         if (damageAmount <= 0) return;
 
         int newHp = Mathf.Max(0, hp.Value - damageAmount);
@@ -298,6 +295,7 @@ public class EnemyController : NetworkBehaviour
     [ClientRpc]
     private void BroadcastHitSfxClientRpc(Vector3 position)
     {
+        PaperEffects.Hit(aircraft);
         if (hitSfx != null && SfxManager.Instance != null)
         {
             SfxManager.Instance.PlayAtPoint(hitSfx, position);
@@ -307,6 +305,8 @@ public class EnemyController : NetworkBehaviour
     [ClientRpc]
     private void BroadcastDeathSfxClientRpc(Vector3 position)
     {
+        if (aircraft != null) aircraft.enabled = false;
+        PaperEffects.Burst(position, EnemyPaper);
         if (deathSfx != null && SfxManager.Instance != null)
         {
             SfxManager.Instance.PlayAtPoint(deathSfx, position);

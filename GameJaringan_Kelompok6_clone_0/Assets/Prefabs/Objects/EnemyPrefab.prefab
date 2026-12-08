@@ -90,8 +90,8 @@ MeshRenderer:
   m_SortingLayerID: 0
   m_SortingLayer: 0
   m_SortingOrder: 0
---- !u!58 &7000000000000000104
-CircleCollider2D:
+--- !u!60 &7000000000000000104
+PolygonCollider2D:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
@@ -120,12 +120,31 @@ CircleCollider2D:
   m_CallbackLayers:
     serializedVersion: 2
     m_Bits: 4294967295
-  m_IsTrigger: 0
+  m_IsTrigger: 1
   m_UsedByEffector: 0
   m_CompositeOperation: 0
   m_CompositeOrder: 0
   m_Offset: {x: 0, y: 0}
-  m_Radius: 0.55
+  m_SpriteTilingProperty:
+    border: {x: 0, y: 0, z: 0, w: 0}
+    pivot: {x: 0.5, y: 0.28866667}
+    oldSize: {x: 1, y: 1}
+    newSize: {x: 1, y: 1}
+    adaptiveTilingThreshold: 0.5
+    drawMode: 0
+    adaptiveTiling: 0
+  m_AutoTiling: 0
+  m_Points:
+    m_Paths:
+    - - {x: 0, y: 0.55}
+      - {x: -0.55, y: -0.29}
+      - {x: -0.2, y: -0.17}
+      - {x: -0.1, y: -0.44}
+      - {x: 0, y: -0.31}
+      - {x: 0.1, y: -0.44}
+      - {x: 0.2, y: -0.17}
+      - {x: 0.55, y: -0.29}
+  m_UseDelaunayMesh: 0
 --- !u!114 &7000000000000000111
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -140,10 +159,10 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   worldSpaceCanvas: {fileID: 0}
   fillImage: {fileID: 0}
-  positionOffset: {x: 0, y: 1.35, z: 0}
-  barSize: {x: 1.6, y: 0.22}
-  backgroundColor: {r: 0.06, g: 0.06, b: 0.06, a: 0.85}
-  fillColor: {r: 0.25, g: 1, b: 0.3, a: 1}
+  positionOffset: {x: 0, y: 0.68, z: 0}
+  barSize: {x: 0.88, y: 0.095}
+  backgroundColor: {r: 0.15, g: 0.12, b: 0.1, a: 0.95}
+  fillColor: {r: 0.99, g: 0.67, b: 0.47, a: 1}
 --- !u!114 &7000000000000000105
 MonoBehaviour:
   m_ObjectHideFlags: 0

@@ -4,8 +4,9 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test arcade.test.js",
     "start": "node server.js",
+    "seed:demo": "node seed-demo.js",
     "dev": "nodemon server.js"
   },
   "keywords": [],

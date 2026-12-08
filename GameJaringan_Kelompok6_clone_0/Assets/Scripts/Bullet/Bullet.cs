@@ -6,68 +6,41 @@ public class Bullet : NetworkBehaviour
     [SerializeField] private float speed = 15f;
     [SerializeField] private int damageAmount = 10;
     [SerializeField] private float destroyTime = 3f;
-    [SerializeField] private int scorePerHit = 10;
-
-    // Diisi server saat peluru dibuat, supaya tidak mengenai penembaknya sendiri
     [HideInInspector] public ulong shooterClientId;
-
-    // Diisi EnemyController saat enemy menembak, supaya peluru enemy
-    // tidak melukai enemy lain / dirinya sendiri
-    [HideInInspector] public EnemyController enemyShooter;
+    private bool spent;
 
     public override void OnNetworkSpawn()
     {
-        base.OnNetworkSpawn();
-        if (IsServer)
-        {
-            Invoke(nameof(DestroyBullet), destroyTime);
-        }
+        if (IsServer) Invoke(nameof(DestroyBullet), destroyTime);
     }
+
+    public override void OnNetworkDespawn() => CancelInvoke(nameof(DestroyBullet));
 
     private void Update()
     {
-        transform.Translate(Vector2.up * speed * Time.deltaTime);
+        if (IsServer && GameManager.Playing) transform.Translate(Vector2.up * speed * Time.deltaTime);
     }
 
     private void OnTriggerEnter2D(Collider2D other)
     {
-        if (!IsServer) return;
-
-        // Peluru bisa melukai Enemy (checked dulu agar tidak fallback ke player)
-        if (other.TryGetComponent(out EnemyController enemy))
+        if (!IsServer || spent || !IsSpawned || !GameManager.Playing) return;
+        if (other.TryGetComponent<EnemyController>(out var enemy) && !enemy.IsDead)
         {
-            // Peluru berasal dari enemy tidak boleh melukai enemy (termasuk diri sendiri)
-            if (enemyShooter != null) return;
-            if (enemy.IsDead) return;
-
-            enemy.TakeDamage(damageAmount, shooterClientId); // skor diberikan otomatis saat enemy mati
-            DestroyBullet();
-            return;
+            spent = true;
+            enemy.TakeDamage(damageAmount, shooterClientId);
+        }
+        else if (other.TryGetComponent<PlayerController>(out var target) &&
+            target.OwnerClientId != shooterClientId && target.health.Value > 0)
+        {
+            spent = true;
+            target.TakeDamage(1);
         }
 
-        if (!other.TryGetComponent(out PlayerController target)) return;
-
-        if (target.OwnerClientId == shooterClientId) return; // abaikan penembak
-        if (target.health.Value <= 0) return;                // target sudah mati
-
-        target.TakeDamage(damageAmount);
-
-        // Cari pemain penembak di server, lalu beri poin
-        if (NetworkManager.Singleton.ConnectedClients.TryGetValue(shooterClientId, out var shooterClient)
-            && shooterClient.PlayerObject != null
-            && shooterClient.PlayerObject.TryGetComponent(out PlayerController shooter))
-        {
-            shooter.AddScore(scorePerHit);
-        }
-
-        DestroyBullet();
+        if (spent) DestroyBullet();
     }
 
     private void DestroyBullet()
     {
-        if (IsServer && NetworkObject.IsSpawned)
-        {
-            NetworkObject.Despawn(); // sudah otomatis menghancurkan objeknya
-        }
+        if (IsServer && IsSpawned) NetworkObject.Despawn();
     }
 }

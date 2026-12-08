@@ -4,6 +4,7 @@ using System.Collections.Generic;
 public class LeaderboardEntry
 {
     public int userId;
+    public string username;
     public int score;
 }
 [Serializable]
