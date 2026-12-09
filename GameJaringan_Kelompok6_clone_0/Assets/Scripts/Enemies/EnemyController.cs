@@ -90,7 +90,7 @@ public class EnemyController : NetworkBehaviour
 
     // --- Event statis yang diminta modul: dipakai ScoreManager ---
     // Param = jumlah skor yang harus ditambahkan. Hanya DI-INVOKE DI SERVER.
-    public static event Action<int> OnEnemyDeath;
+    public static event Action<int, ulong> OnEnemyDeath;
 
     private float timeSinceAttack;
     private Collider2D enemyCollider;
@@ -231,11 +231,11 @@ public class EnemyController : NetworkBehaviour
 
         if (newHp <= 0)
         {
-            Die();
+            Die(attackerClientId);
         }
     }
 
-    private void Die()
+    private void Die(ulong attackerClientId)
     {
         currentState = EnemyState.Die;
 
@@ -244,7 +244,7 @@ public class EnemyController : NetworkBehaviour
 
         // FIX SKOR: musuh mati -> tambahkan skor via event statis OnEnemyDeath
         // (ScoreManager me-subscribe event ini; hanya berjalan di Server)
-        OnEnemyDeath?.Invoke(scorePerKill);
+        OnEnemyDeath?.Invoke(scorePerKill, attackerClientId);
 
         // Broadcast kematian (Spawner memakai ini untuk tracking alive count)
         OnDied?.Invoke(this);

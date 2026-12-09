@@ -6,8 +6,8 @@ const secretFormat = /^[a-f0-9]{48}$/;
 const matchLifetime = 30 * 60 * 1000;
 const results = '(SELECT host_id AS userId, host_score AS score FROM arcade_matches WHERE winner_id IS NOT NULL ' +
   'UNION ALL SELECT guest_id AS userId, guest_score AS score FROM arcade_matches WHERE winner_id IS NOT NULL)';
-const coopResults = "(SELECT host_id AS userId, team_score AS score FROM arcade_matches WHERE mode = 'coop' AND team_won IS NOT NULL " +
-  "UNION ALL SELECT guest_id AS userId, team_score AS score FROM arcade_matches WHERE mode = 'coop' AND team_won IS NOT NULL)";
+const coopResults = "(SELECT host_id AS userId, host_score AS score FROM arcade_matches WHERE mode = 'coop' AND team_won IS NOT NULL AND host_score IS NOT NULL AND guest_score IS NOT NULL " +
+  "UNION ALL SELECT guest_id AS userId, guest_score AS score FROM arcade_matches WHERE mode = 'coop' AND team_won IS NOT NULL AND host_score IS NOT NULL AND guest_score IS NOT NULL)";
 const validScore = score => Number.isSafeInteger(score) && score >= 0 && score <= 1_000_000;
 
 const run = (db, sql, params = []) => new Promise((resolve, reject) =>
@@ -158,16 +158,16 @@ module.exports = function mountArcade(app, getDb) {
     res.json({ status: 'success' });
   }));
   app.post('/api/matches/:id/coop-result', auth(async (req, res, host, key) => {
-    const { teamScore, won } = req.body ?? {};
-    if (!validScore(teamScore) || typeof won !== 'boolean') return error(res, 400, 'Invalid co-op result.');
+    const { hostScore, guestScore, won } = req.body ?? {};
+    if (!validScore(hostScore) || !validScore(guestScore) || typeof won !== 'boolean') return error(res, 400, 'Invalid co-op result.');
     const db = await database();
-    await run(db, 'UPDATE arcade_matches SET team_score = ?, team_won = ? ' +
+    await run(db, 'UPDATE arcade_matches SET host_score = ?, guest_score = ?, team_score = ?, team_won = ? ' +
       "WHERE id = ? AND host_id = ? AND host_session = ? AND mode = 'coop' AND created_at > ? " +
       'AND guest_id IS NOT NULL AND team_won IS NULL',
-      [teamScore, Number(won), req.params.id, host.userId, key, Date.now() - matchLifetime]);
-    const row = await get(db, 'SELECT team_score, team_won FROM arcade_matches ' +
+      [hostScore, guestScore, hostScore + guestScore, Number(won), req.params.id, host.userId, key, Date.now() - matchLifetime]);
+    const row = await get(db, 'SELECT host_score, guest_score, team_won FROM arcade_matches ' +
       "WHERE id = ? AND host_id = ? AND host_session = ? AND mode = 'coop'", [req.params.id, host.userId, key]);
-    if (row?.team_score !== teamScore || row.team_won !== Number(won))
+    if (row?.host_score !== hostScore || row.guest_score !== guestScore || row.team_won !== Number(won))
       return error(res, 409, 'Co-op match unavailable or a different result is already final.');
     res.json({ status: 'success' });
   }));

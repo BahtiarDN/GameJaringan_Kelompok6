@@ -5,6 +5,8 @@ public class ScoreManager : NetworkBehaviour
 {
     public static ScoreManager Instance { get; private set; }
     public NetworkVariable<int> currentScore = new();
+    public NetworkVariable<int> HostScore = new();
+    public NetworkVariable<int> ClientScore = new();
 
     private void Awake() => Instance = this;
 
@@ -18,9 +20,12 @@ public class ScoreManager : NetworkBehaviour
         EnemyController.OnEnemyDeath -= AddScore;
     }
 
-    public void AddScore(int amount)
+    private void AddScore(int amount, ulong attackerClientId)
     {
-        if (IsServer && GameManager.Playing && amount > 0)
-            currentScore.Value += amount;
+        if (!IsServer || !GameManager.Playing || amount <= 0) return;
+
+        currentScore.Value += amount;
+        if (attackerClientId == NetworkManager.ServerClientId) HostScore.Value += amount;
+        else ClientScore.Value += amount;
     }
 }

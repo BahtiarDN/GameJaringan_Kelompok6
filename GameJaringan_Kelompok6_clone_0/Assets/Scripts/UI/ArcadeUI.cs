@@ -126,8 +126,11 @@ public class ArcadeUI : MonoBehaviour
             int score = ScoreManager.Instance.currentScore.Value;
             stats.SetText(username + "   /   HP {0}   /   LIVES {1}", player.health.Value, player.Lives.Value);
             var spawner = EnemySpawner.Instance;
-            wave.SetText((game.Solo.Value ? "SCORE " : "TEAM SCORE ") + "{0}   /   WAVE {1}/{2}",
-                score, spawner.Spawned.Value, spawner.Total.Value);
+            if (game.Solo.Value)
+                wave.SetText("SCORE {0}   /   WAVE {1}/{2}", score, spawner.Spawned.Value, spawner.Total.Value);
+            else
+                wave.SetText("HOST {0}   /   CLIENT {1}\nWAVE {2}/{3}", ScoreManager.Instance.HostScore.Value,
+                    ScoreManager.Instance.ClientScore.Value, spawner.Spawned.Value, spawner.Total.Value);
             int cooldown = Mathf.CeilToInt((float)(player.SpecialReadyAt.Value - network.ServerTime.Time));
             weapon.text = player.health.Value == 0 ? (player.Lives.Value > 0 ? "Respawning…" : "Watching teammate") :
                 cooldown > 0 ? "RMB SPECIAL  " + cooldown + "s" : "RMB SPECIAL READY";
@@ -443,11 +446,18 @@ public class ArcadeUI : MonoBehaviour
     private void ResultScreen()
     {
         Show(Screen.Result);
-        bool won = game.Won.Value;
-        int score = game.FinalScore.Value;
-        var panel = Panel(won ? (game.Solo.Value ? "YOU WIN" : "WAVE CLEARED") : (game.Solo.Value ? "YOU LOSE" : "TEAM DOWN"), game.Solo.Value ? "Solo sortie complete" : "Co-op match complete");
-        panel.Find("Title").GetComponent<TextMeshProUGUI>().color = won ? Moss : Red;
-        Text(Box(panel, "Match score", 0, 140, 424, 57), (game.Solo.Value ? "Match Score  " : "Team Score  ") + score, 34, Ink, bold: true);
+        bool solo = game.Solo.Value;
+        var scores = ScoreManager.Instance;
+        int hostScore = scores.HostScore.Value;
+        int clientScore = scores.ClientScore.Value;
+        int score = solo ? game.FinalScore.Value : network.IsHost ? hostScore : clientScore;
+        bool draw = !solo && hostScore == clientScore;
+        bool won = solo ? game.Won.Value : score > (network.IsHost ? clientScore : hostScore);
+        string subtitle = solo ? "Solo sortie complete" : game.Won.Value ? "Wave cleared" : "Team down";
+        var panel = Panel(draw ? "DRAW" : won ? "YOU WIN" : "YOU LOSE", subtitle);
+        panel.Find("Title").GetComponent<TextMeshProUGUI>().color = draw ? Ink : won ? Moss : Red;
+        string scoreLabel = solo ? "Match Score  " + score : $"Host {hostScore}    /    Client {clientScore}";
+        Text(Box(panel, "Match score", 0, 140, 424, 57), scoreLabel, 34, Ink, bold: true);
         highScore = Text(Box(panel, "Personal high score", 0, 200, 424, 44), "", 25, Moss);
         message = Text(Box(panel, "Save status", 0, 253, 424, 61), "", 17, Muted, TextAlignmentOptions.TopLeft);
         primary = Action(panel, "Back to Menu", 0, 385, 424, () => EndSession(), true);
@@ -487,7 +497,8 @@ public class ArcadeUI : MonoBehaviour
         game.Saved.Value = GameManager.SaveStatus.Saving;
         var result = new ArcadeApi.Result
         {
-            teamScore = game.FinalScore.Value,
+            hostScore = ScoreManager.Instance.HostScore.Value,
+            guestScore = ScoreManager.Instance.ClientScore.Value,
             won = game.Won.Value,
         };
         Request("matches/" + matchId + "/coop-result", result, (reply, _, error) =>
@@ -510,7 +521,7 @@ public class ArcadeUI : MonoBehaviour
         primary.interactable = shownSaveState != GameManager.SaveStatus.Saving;
         message.text = shownSaveState switch
         {
-            GameManager.SaveStatus.Saving => "Saving team score…",
+            GameManager.SaveStatus.Saving => "Saving player scores…",
             GameManager.SaveStatus.Saved => "Match saved.",
             GameManager.SaveStatus.Failed => network.IsHost ? "Save failed. Retry this result." : "Save failed. The host can retry.",
             _ => "Waiting for host to save the result…"

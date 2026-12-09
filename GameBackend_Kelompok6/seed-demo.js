@@ -45,7 +45,7 @@ async function seed() {
     const { matchId } = await call('matches', { mode: 'coop' }, host.token, 201);
     const { ticket } = await call('matches/ticket', {}, guest.token);
     await call('matches/' + matchId + '/join', { ticket }, host.token);
-    await call('matches/' + matchId + '/coop-result', { teamScore, won }, host.token);
+    await call('matches/' + matchId + '/coop-result', { hostScore: teamScore, guestScore: teamScore, won }, host.token);
     best[a] = Math.max(best[a], teamScore);
     best[b] = Math.max(best[b], teamScore);
     added++;

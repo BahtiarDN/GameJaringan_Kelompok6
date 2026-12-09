@@ -103,7 +103,7 @@ test('legacy storage, account admission, immutable results and unique PvP rankin
   assert.equal((await request('login', numeric)).userId, numericGuest.userId);
   await request('login', { ...numeric, password: '11111112' }, null, 401);
   const incomplete = await request('matches', { mode: 'coop' }, host.token, 201);
-  await request('matches/' + incomplete.matchId + '/coop-result', { teamScore: 80, won: true }, host.token, 409);
+  await request('matches/' + incomplete.matchId + '/coop-result', { hostScore: 80, guestScore: 60, won: true }, host.token, 409);
 
   async function coop(partner, teamScore, won) {
     const { matchId } = await request('matches', { mode: 'coop' }, host.token, 201);
@@ -111,7 +111,7 @@ test('legacy storage, account admission, immutable results and unique PvP rankin
     const { ticket } = await request('matches/ticket', {}, partner.token);
     await request(route + '/join', { ticket }, host.token);
     await request(route + '/result', { hostScore: 80, guestScore: 0, winnerId: host.userId }, host.token, 409);
-    const result = { teamScore, won };
+    const result = { hostScore: teamScore, guestScore: teamScore === 80 ? 60 : teamScore, won };
     await request(route + '/coop-result', result, partner.token, 409);
     await request(route + '/coop-result', result, secondSession.token, 409);
     await Promise.all([request(route + '/coop-result', result, host.token), request(route + '/coop-result', result, host.token)]);
@@ -121,7 +121,7 @@ test('legacy storage, account admission, immutable results and unique PvP rankin
   await coop(numericGuest, 80, true);
   await coop(numericGuest, 25, false);
   assert.equal((await request('coop/highscore', undefined, host.token)).highScore, 80);
-  assert.equal((await request('coop/highscore', undefined, numericGuest.token)).highScore, 80);
+  assert.equal((await request('coop/highscore', undefined, numericGuest.token)).highScore, 60);
   assert.equal((await request('pvp/highscore', undefined, host.token)).highScore, 100);
   for (let i = 0; i < 10; i++) {
     const visitor = await request('login', login('wing' + i));
@@ -130,7 +130,7 @@ test('legacy storage, account admission, immutable results and unique PvP rankin
   const coopTop = (await request('coop/leaderboard')).data;
   assert.equal(coopTop.length, 10);
   assert.equal(new Set(coopTop.map(row => row.userId)).size, 10);
-  assert.deepEqual(coopTop.slice(0, 2).map(row => [row.username, row.score]), [['falcon', 80], ['numeric_guest', 80]]);
+  assert.deepEqual(coopTop.slice(0, 2).map(row => [row.username, row.score]), [['falcon', 80], ['numeric_guest', 60]]);
   assert.deepEqual(coopTop.slice(2).map(row => row.username), Array.from({ length: 8 }, (_, index) => 'wing' + index));
   await request('logout', {}, host.token);
   await request('pvp/highscore', undefined, host.token, 401);

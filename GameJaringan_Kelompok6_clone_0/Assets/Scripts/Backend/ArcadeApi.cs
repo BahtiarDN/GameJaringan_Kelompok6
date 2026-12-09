@@ -8,7 +8,7 @@ public static class ArcadeApi
 {
     [Serializable] public class Credentials { public string username; public string password; }
     [Serializable] public class Ticket { public string ticket; }
-    [Serializable] public class Result { public int teamScore; public bool won; }
+    [Serializable] public class Result { public int hostScore; public int guestScore; public bool won; }
     [Serializable] public class Reply
     {
         public string status;
