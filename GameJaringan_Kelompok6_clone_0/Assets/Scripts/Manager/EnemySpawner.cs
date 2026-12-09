@@ -6,7 +6,7 @@ using UnityEngine;
 /// <summary>
 /// EnemySpawner: hanya berjalan di Server dan hanya mengerjakan 1 wave.
 /// Dimulai otomatis saat GameManager masuk state Gameplay, dan berhenti
-/// saat GameOver atau ketika kuota total 100 enemy sudah habis di-spawn.
+/// saat GameOver atau ketika kuota total 30 enemy sudah habis di-spawn.
 ///
 /// Setup di Inspector:
 /// - Pasang di satu GameObject di scene (di sisi Host/Server).
@@ -19,8 +19,8 @@ public class EnemySpawner : NetworkBehaviour
 
     [Header("Wave Settings")]
     [SerializeField] private GameObject enemyPrefab;
-    [Tooltip("Total enemy yang muncul untuk 1 wave (spesifikasi: 100).")]
-    [SerializeField] private int totalEnemiesPerWave = 100;
+    [Tooltip("Total enemy yang muncul untuk 1 wave (demo: 30).")]
+    [SerializeField] private int totalEnemiesPerWave = 30;
 
     // Diatur dari Inspector: jeda kemunculan tiap musuh (spesifikasi modul)
     public float spawnDelay = 1.5f;
